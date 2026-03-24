@@ -47,6 +47,36 @@ ds_opt = ds.chunk(chunks)
 | `"mixed"` | Balanced — chunk spatial dims while keeping time dimension large |
 | `"auto"` | Detect from dataset dimensions (time-like dim → `"io"`, else `"cpu"`) |
 
+### chunk_domain — Pin a Dimension Group to Memory
+
+`chunk_domain` lets you declare which set of dimensions should be *chunked* and which should be *fully loaded into memory* (one chunk spanning the entire dimension, equivalent to `ds.chunk({dim: -1})`):
+
+```python
+# chunk_domain="spatial" — chunk lat/lon, load all time steps at once
+chunks = recommend_chunks(ds, chunk_domain="spatial")
+ds = ds.chunk(chunks)
+# → {"time": -1, "lat": 45, "lon": 90}
+
+# chunk_domain="temporal" — chunk time, load full spatial grid per chunk
+chunks = recommend_chunks(ds, chunk_domain="temporal")
+ds = ds.chunk(chunks)
+# → {"time": 30, "lat": -1, "lon": -1}
+```
+
+| Value | Dimensions chunked | Dimensions fully loaded |
+|-------|--------------------|------------------------|
+| `"spatial"` | `lat`, `lon`, and other spatial dims | `time`, `date`, `step`, and other temporal dims |
+| `"temporal"` | `time`, `date`, `step`, and other temporal dims | `lat`, `lon`, and other spatial dims |
+| `None` (default) | All dimensions | None |
+
+**When to use `chunk_domain="spatial"`:** Workflows that reduce or aggregate across all time steps but need fine spatial resolution — e.g. computing a per-pixel climatology, fitting a trend at every grid point, or writing a spatially-partitioned Zarr store.
+
+**When to use `chunk_domain="temporal"`:** Workflows that process the full spatial domain at each time step — e.g. spatial statistics (global mean, field norm), regridding, or applying a spatial filter to each time slice.
+
+`recommend_chunks()` classifies dimension names automatically using substring matching (`"time"`, `"date"`, `"step"`, `"record"`, `"month"`, `"year"`, `"hour"` → temporal; `"lat"`, `"lon"`, `"x"`, `"y"`, `"z"`, `"level"`, `"depth"`, `"ni"`, `"nj"`, etc. → spatial). A warning is emitted if no dimensions in the dataset match the requested domain.
+
+> **Tip:** `chunk_domain` can be combined with any `workload_type` and with `verbose=True` to see the locked dimensions in the printed report.
+
 ### Chunk Validation
 
 `validate_chunks()` warns when existing chunking will produce chunks that are too large or too small relative to the cluster's per-worker memory limit:

@@ -105,6 +105,68 @@ Inspects the dataset's variables, dtypes, and dimension structure to choose `"cp
 
 ---
 
+## Dimension Classification (`chunk_domain`)
+
+`recommend_chunks()` accepts an optional `chunk_domain` parameter (`"spatial"` or `"temporal"`) that pins one group of dimensions to a single full-size chunk (xarray `-1`) while confining the size-fitting algorithm to the other group.
+
+### Pattern Matching
+
+Two module-level tuples in `xarray.py` drive classification:
+
+**`_TEMPORAL_PATTERNS`** — a substring is matched (case-insensitive) against the dimension name:
+
+```
+"time", "date", "step", "record", "sample", "day", "month", "year", "hour"
+```
+
+**`_SPATIAL_PATTERNS`** — same substring matching:
+
+```
+"lat", "lon", "latitude", "longitude",
+"x", "y", "z",
+"north", "south", "east", "west",
+"altitude", "depth", "level", "lev", "height", "pressure",
+"ni", "nj"
+```
+
+Any dimension that matches neither list is placed in an `"other"` bucket and treated as a free dimension (eligible for size-fitting) regardless of `chunk_domain`.
+
+### `_classify_dimensions(dims)`
+
+```python
+def _classify_dimensions(dims: dict[str, int]) -> dict[str, list[str]]:
+    ...
+```
+
+Returns `{"temporal": [...], "spatial": [...], "other": [...]}`. Called once at the start of `_calculate_optimal_chunks()` when `chunk_domain` is not `None`.
+
+### Locked vs Free Dimensions
+
+Inside `_calculate_optimal_chunks()`:
+
+- **locked dims** — the group corresponding to the *opposite* domain (e.g. temporal dims are locked when `chunk_domain="spatial"`). Locked dims always emit `-1` in the final chunk dict and are excluded from all size-fitting loops.
+- **free dims** — the group matching the requested domain, plus any `"other"` dims. Free dims are passed through the normal workload-type sizing algorithm.
+
+The locked/free split is applied before the workload-type branch (`io` / `cpu` / `mixed`), so `chunk_domain` composes cleanly with all existing strategies.
+
+### Output
+
+The returned `ChunkRecommendation` includes two extra keys in `dataset_info`:
+
+| Key | Value |
+|-----|-------|
+| `"chunk_domain"` | `"spatial"`, `"temporal"`, or `None` |
+| `"locked_dims"` | list of dimension names that were set to `-1` |
+
+`_format_chunk_report()` surfaces these in the `verbose=True` output:
+
+```
+ Chunk domain: spatial
+ Fully loaded (lock=-1): ['time']
+```
+
+---
+
 ## Memory Safety Thresholds
 
 Set via `dask.config.set()` before the cluster is created:
@@ -192,7 +254,8 @@ src/dask_setup/
 ├── tune.py             # tune_memory_thresholds(), MemoryTuneResult
 ├── types.py            # NamedTuples: ResourceSpec, TopologySpec, MemorySpec
 ├── workload.py         # infer_workload_type() — auto workload detection from xarray dataset
-├── xarray.py           # recommend_chunks(), validate_chunks(), ChunkRecommendation
+├── xarray.py           # recommend_chunks(), validate_chunks(), ChunkRecommendation,
+│                       #   _classify_dimensions(), _TEMPORAL_PATTERNS, _SPATIAL_PATTERNS
 └── benchmark.py        # benchmark_config(), scaling_analysis(), chunk_impact(),
                         #   run_synthetic_benchmark(), BenchmarkResult, ScalingResult,
                         #   ChunkImpactResult, SyntheticBenchmarkResult
