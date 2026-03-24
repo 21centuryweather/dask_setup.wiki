@@ -56,6 +56,31 @@ client, cluster, shared_tmp = setup_pbs_cluster(cfg, n_workers=4)
 client, cluster, shared_tmp = setup_slurm_cluster(cfg, n_workers=4)
 ```
 
+### Worker initialisation — why the client can report 0 workers
+
+`cluster.scale(n)` only *submits* jobs to the PBS/SLURM scheduler — it does not wait for them to be allocated and started. `Client(cluster)` connects to the Dask *scheduler* process immediately, but the scheduler has no workers yet because the HPC jobs are still queued. Without an explicit wait, `client.scheduler_info()` returns `{"workers": {}}`.
+
+`setup_pbs_cluster` and `setup_slurm_cluster` handle this automatically: they block until at least one worker has connected before returning. Two parameters control the behaviour:
+
+| Parameter | Default | Description |
+|-----------|---------|-------------|
+| `wait_for_workers` | `True` | Block until workers are online. Set to `False` to return immediately. |
+| `worker_timeout` | `300.0` | Seconds to wait. Raise this on queues with long wait times. |
+
+```python
+# Default — blocks up to 5 minutes
+client, cluster, _ = setup_pbs_cluster(cfg, n_workers=4)
+
+# Long queue — wait up to 20 minutes
+client, cluster, _ = setup_pbs_cluster(cfg, n_workers=4, worker_timeout=1200.0)
+
+# Return immediately and wait manually
+client, cluster, _ = setup_pbs_cluster(cfg, n_workers=4, wait_for_workers=False)
+client.wait_for_workers(cfg.workers_per_node * 4, timeout=600)
+```
+
+If no worker connects within `worker_timeout` seconds, a `TimeoutError` is raised with a diagnostic message listing the number of jobs submitted, expected worker count, scheduler address, and common remediation steps (checking the queue with `qstat`/`squeue`, verifying scheduler port reachability, and inspecting worker job logs).
+
 ---
 
 ## MultiNodeConfig
@@ -312,3 +337,4 @@ cluster.close()
 - The returned `cluster` object is a live `PBSCluster` / `SLURMCluster`. Use `cluster.scale(n)` to change the number of active jobs, or `cluster.adapt(minimum=..., maximum=...)` for elastic scaling.
 - Unlike single-node mode, `setup_dask_client()` in multi-node mode always returns a **3-tuple** `(client, cluster, tmp_path)` — no 4-tuple with chunk recommendations.
 - For GPU multi-node jobs, ensure `CUDA_VISIBLE_DEVICES` is set correctly inside each submitted job by adding it to `env_extra`.
+- `setup_pbs_cluster` / `setup_slurm_cluster` **block by default** until at least one worker is online (`wait_for_workers=True`). If your queue has a long wait time and you want to return immediately, pass `wait_for_workers=False` and call `client.wait_for_workers()` yourself. See [Worker initialisation](#worker-initialisation--why-the-client-can-report-0-workers) above.
