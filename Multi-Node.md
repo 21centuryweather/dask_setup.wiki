@@ -1,22 +1,51 @@
 # Multi-Node Support (v2.0)
 
-`dask_setup` v2.0 extends the same simple API to multi-node HPC jobs via `dask-jobqueue`. The goal is a unified `setup_dask_client()` that chooses the right backend automatically based on the environment.
+`dask_setup` v2.0 extends the same simple API to multi-node HPC jobs. Two distinct workflows are supported:
 
-**Requires:** `pip install dask-jobqueue`
+| Situation | Correct function | What it does |
+|-----------|-----------------|--------------|
+| **Interactive session** (`qsub -I` / `salloc`) | `setup_interactive_cluster()` | Starts workers directly on already-allocated nodes — no new job submission |
+| **Batch job** submitting worker jobs | `setup_pbs_cluster()` / `setup_slurm_cluster()` | Submits new PBS/SLURM child jobs via `dask-jobqueue` |
+
+`mode="auto"` detects which situation applies and calls the right backend automatically.
+
+**Requires:** `pip install dask-jobqueue` (only for the batch/`PBSCluster`/`SLURMCluster` path)
 
 ---
 
 ## Quick Start
 
-### Automatic backend selection
+### Interactive session (Jupyter notebook inside `qsub -I` or `salloc`)
 
-In most cases, `mode="auto"` (the default) does the right thing — it inspects the environment and picks `"local"`, `"pbs"`, or `"slurm"`:
+```python
+from dask_setup import setup_interactive_cluster
+
+# Reads PBS_NODEFILE / SLURM_NODELIST to discover allocated nodes.
+# Single node → LocalCluster.  Multiple nodes → SSHCluster.
+client, cluster, dask_tmp = setup_interactive_cluster(workload_type="cpu")
+
+try:
+    result = ds.mean().compute()
+finally:
+    client.close()
+    cluster.close()
+```
+
+Or via `setup_dask_client` — `mode="auto"` detects `PBS_ENVIRONMENT=PBS_INTERACTIVE` and calls `setup_interactive_cluster` for you:
+
+```python
+from dask_setup import setup_dask_client
+
+client, cluster, dask_tmp = setup_dask_client(mode="auto", workload_type="cpu")
+```
+
+### Batch job — submitting worker jobs
 
 ```python
 from dask_setup import setup_dask_client, MultiNodeConfig
 
 client, cluster, shared_tmp = setup_dask_client(
-    mode="auto",   # detects PBS_JOBID / SLURM_JOB_ID, falls back to local
+    mode="auto",   # picks "pbs" / "slurm" from environment in a batch job
     multi_node_config=MultiNodeConfig(
         workers_per_node=4,
         cores_per_worker=12,
@@ -32,7 +61,7 @@ finally:
     cluster.close()
 ```
 
-### Explicit PBS or SLURM
+### Explicit PBS or SLURM (batch)
 
 ```python
 # PBS
@@ -80,6 +109,57 @@ client.wait_for_workers(cfg.workers_per_node * 4, timeout=600)
 ```
 
 If no worker connects within `worker_timeout` seconds, a `TimeoutError` is raised with a diagnostic message listing the number of jobs submitted, expected worker count, scheduler address, and common remediation steps (checking the queue with `qstat`/`squeue`, verifying scheduler port reachability, and inspecting worker job logs).
+
+---
+
+## setup_interactive_cluster — Interactive Sessions
+
+Use this when you already have resources allocated (Jupyter notebook inside `qsub -I` or `salloc`). It does **not** submit new jobs — it starts workers directly on the nodes assigned to your session.
+
+```python
+from dask_setup import setup_interactive_cluster
+
+client, cluster, dask_tmp = setup_interactive_cluster(
+    workload_type="cpu",     # "cpu", "io", "mixed", or "auto"
+    wait_for_workers=True,   # block until workers are ready (default)
+    worker_timeout=60.0,     # seconds — workers start almost immediately
+)
+```
+
+### Node discovery
+
+`setup_interactive_cluster` reads `PBS_NODEFILE` (PBS) or `SLURM_NODELIST` (SLURM) to find the allocated nodes:
+
+| Unique nodes found | Cluster type | Notes |
+|-------------------|--------------|-------|
+| 0 or 1 | `LocalCluster` | Uses `PBS_NCPUS` / `PBS_MEM` (same as single-node `setup_dask_client`) |
+| 2+ | `SSHCluster` | Workers started on all nodes via passwordless SSH |
+
+On NCI Gadi, `PBS_NODEFILE` has one line *per CPU* — e.g. 48 lines of `gadi-cpu-clx-0012` for a 48-core node. The parser deduplicates and counts to determine cores per node.
+
+### Worker topology (multi-node SSH path)
+
+Worker count and thread count per node are derived from `workload_type` and the core count read from the nodefile:
+
+| `workload_type` | Workers per node | Threads per worker |
+|-----------------|------------------|--------------------|
+| `"cpu"` | `cores_per_node` | 1 |
+| `"io"` | 1 | `min(16, max(4, cores_per_node))` |
+| `"mixed"` | `ceil(cores_per_node / 2)` | 2 |
+
+Override with `workers_per_node=` and `threads_per_worker=` if needed.
+
+### `mode="auto"` detection
+
+`setup_dask_client(mode="auto")` calls `detect_cluster_mode()` which distinguishes interactive from batch:
+
+| Environment | Detected mode | Backend |
+|-------------|--------------|---------|
+| `PBS_ENVIRONMENT=PBS_INTERACTIVE` | `"interactive"` | `setup_interactive_cluster` |
+| `PBS_JOBID` set, `PBS_ENVIRONMENT=PBS_BATCH` (or absent) | `"pbs"` | `setup_pbs_cluster` |
+| `SLURM_JOB_ID` set, `SLURM_BATCH_FLAG` absent or `"0"` | `"interactive"` | `setup_interactive_cluster` |
+| `SLURM_JOB_ID` set, `SLURM_BATCH_FLAG=1` | `"slurm"` | `setup_slurm_cluster` |
+| None of the above | `"local"` | `LocalCluster` |
 
 ---
 
@@ -338,3 +418,4 @@ cluster.close()
 - Unlike single-node mode, `setup_dask_client()` in multi-node mode always returns a **3-tuple** `(client, cluster, tmp_path)` — no 4-tuple with chunk recommendations.
 - For GPU multi-node jobs, ensure `CUDA_VISIBLE_DEVICES` is set correctly inside each submitted job by adding it to `env_extra`.
 - `setup_pbs_cluster` / `setup_slurm_cluster` **block by default** until at least one worker is online (`wait_for_workers=True`). If your queue has a long wait time and you want to return immediately, pass `wait_for_workers=False` and call `client.wait_for_workers()` yourself. See [Worker initialisation](#worker-initialisation--why-the-client-can-report-0-workers) above.
+- **Inside an interactive session (`qsub -I` / `salloc`), use `setup_interactive_cluster` instead of `setup_pbs_cluster` / `setup_slurm_cluster`.** The batch helpers submit *new* PBS/SLURM jobs, which are queued and will not start immediately (or at all, depending on scheduler policy for nested jobs). `setup_interactive_cluster` starts workers directly on already-allocated nodes. `mode="auto"` selects this automatically when `PBS_ENVIRONMENT=PBS_INTERACTIVE` is detected.
