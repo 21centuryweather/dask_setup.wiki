@@ -89,6 +89,10 @@ for w in warnings:
     print(w)
 ```
 
+Chunk size is estimated as the product of the chunk sizes across **all** dimensions — i.e. the actual in-memory footprint of one chunk from the Dask task graph. For a dataset chunked `{time: 24, level: 1, lat: 90, lon: 180}` at float32, the estimate is `24 × 1 × 90 × 180 × 4 bytes ≈ 1.5 MiB` per chunk, regardless of the full dataset extents.
+
+Both `validate_chunks()` and the pre-recommendation check inside `recommend_chunks()` use this same logic — so datasets that are already well-chunked will not trigger spurious OOM warnings after calling `recommend_chunks()`.
+
 ---
 
 ## recommend_io_chunks() — Storage-Format-Aware Chunking
@@ -272,7 +276,7 @@ rec = recommend_io_chunks(ds, path_or_url="azure://container/data.zarr")
 
 ## Rechunking
 
-`rechunk_dataset()` is a thin, safe wrapper around the `rechunker` package that handles temp store placement, error messaging, and cleanup automatically:
+`rechunk_dataset()` rewrites an xarray Dataset to a new Zarr store with different chunk sizes. It handles temp store placement, error messaging, and cleanup automatically:
 
 ```python
 from dask_setup import rechunk_dataset
@@ -286,6 +290,19 @@ ds_rechunked = rechunk_dataset(
 ```
 
 > Pass `dask_tmp` as the temp store so the shuffle stays on fast local storage (e.g. `$PBS_JOBFS`) rather than shared filesystem.
+
+### rechunker compatibility
+
+`rechunk_dataset()` uses the `rechunker` library when it is available and compatible. Newer xarray versions (≥ 2024.x) added a required `zarr_format` argument to an internal function that older `rechunker` releases do not pass. When this incompatibility is detected, `rechunk_dataset()` automatically falls back to a native `xarray.to_zarr()` path with no change to the user-facing API:
+
+```
+WARNING  [rechunk] rechunker is incompatible with the installed xarray version
+         (extract_zarr_variable_encoding requires zarr_format).
+         Falling back to native xarray.to_zarr() rechunking.
+INFO     [rechunk] Rechunking complete (native fallback) ...
+```
+
+The native path is equally memory-safe for Dask-backed datasets — the scheduler writes one chunk at a time without materialising the full dataset. The `max_mem` parameter is ignored in fallback mode (Dask manages memory via its normal spill thresholds).
 
 ---
 

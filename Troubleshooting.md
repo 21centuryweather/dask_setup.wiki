@@ -123,6 +123,52 @@ client, cluster, _ = setup_dask_client(profile="development")
 
 ---
 
+### PBS memory detected as absurdly large (e.g. 520 million GiB)
+
+On NCI Gadi and other PBS Pro sites, `$PBS_MEM` is set to a **raw byte count** with no unit suffix (e.g. `"532575944704"` for 496 GiB). Older versions of `dask_setup` incorrectly treated bare integers as megabytes (the SLURM convention), inflating the detected memory by 1,048,576×:
+
+```
+INFO [resources] Resources detected via PBS (total_cores=104 | total_mem_gib=520093696.0)
+```
+
+This is fixed — bare integers in `$PBS_MEM` / `$PBS_VMEM` are now treated as bytes. If you see a realistic figure (e.g. `total_mem_gib=496.0`) the fix is active. Strings with explicit unit suffixes like `"496gib"` or `"512gb"` continue to work as before.
+
+---
+
+### `validate_chunks()` / `recommend_chunks()` warns about huge chunks that don't exist
+
+`validate_chunks()` and the pre-recommendation check in `recommend_chunks()` estimate the in-memory footprint of one chunk by multiplying the chunk size across **all** dimensions. An older version of this code incorrectly multiplied the target dimension's chunk count by the **full extent** of every other dimension — as if those dimensions weren't chunked at all — producing wildly inflated estimates like 122,000 MiB and triggering false OOM warnings on datasets that were already well-chunked:
+
+```
+UserWarning: Dimension 'latitude' has very large chunks (122485 MiB).
+             Consider rechunking to avoid memory issues.
+```
+
+This is fixed. The correct footprint for a chunk of shape `{time: 24, level: 1, lat: 90, lon: 180}` at float32 is `24 × 1 × 90 × 180 × 4 bytes ≈ 1.5 MiB`. If you were suppressing these warnings or avoiding `validate_chunks()` because of them, it is safe to re-enable them.
+
+---
+
+### `rechunk_dataset()` fails with `extract_zarr_variable_encoding() missing … 'zarr_format'`
+
+The `rechunker` library calls an internal xarray function (`extract_zarr_variable_encoding`) that gained a required `zarr_format` keyword argument in newer xarray releases. Older rechunker versions don't pass it, producing:
+
+```
+TypeError: extract_zarr_variable_encoding() missing 1 required keyword-only argument: 'zarr_format'
+RuntimeError: rechunk_dataset failed: extract_zarr_variable_encoding() ...
+```
+
+`rechunk_dataset()` now detects this incompatibility automatically and falls back to a native `xarray.to_zarr()` rechunking path. You will see a warning in the log but the function completes successfully:
+
+```
+WARNING [rechunk] rechunker is incompatible with the installed xarray version ...
+         Falling back to native xarray.to_zarr() rechunking.
+INFO    [rechunk] Rechunking complete (native fallback)
+```
+
+No changes to your code are needed. The `max_mem` parameter is ignored in fallback mode.
+
+---
+
 ### Resource detection failure
 
 If `$NCPUS`, `$PBS_MEM`, and `psutil` all fail, an error is raised. Set `fallback_on_detection_failure=True` to use a conservative 2-core, 8 GiB default instead:
@@ -288,6 +334,8 @@ client, cluster, shared_tmp = setup_dask_client(
 ```
 
 ### What changed between versions
+
+**v2.1** — Bug fixes: PBS memory detection (`$PBS_MEM` bare integers now treated as bytes, not MB); false OOM warnings in `validate_chunks()` and `recommend_chunks()` when dataset is already chunked on all dimensions; `rechunk_dataset()` fallback to native `xarray.to_zarr()` when `rechunker` is incompatible with newer xarray (`zarr_format` argument); interactive PBS/SLURM session support (`mode="interactive"`, `setup_interactive_cluster()`); `wait_for_workers` on multi-node cluster setup.
 
 **v2.0** — Multi-node PBS/SLURM support (`MultiNodeConfig`, `setup_pbs_cluster`, `setup_slurm_cluster`), GPU topology (`workload_type="gpu"`), `mode=` parameter on `setup_dask_client`, `dask-setup submit` CLI.
 
