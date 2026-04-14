@@ -9,9 +9,9 @@ HPC-tuned Dask helpers for single-node and multi-node runs on NCI Gadi and other
 ```python
 from dask_setup import setup_dask_client
 
-client, cluster, dask_tmp = setup_dask_client("cpu")   # heavy compute
-client, cluster, dask_tmp = setup_dask_client("io")    # heavy file I/O
-client, cluster, dask_tmp = setup_dask_client("mixed") # both
+client, cluster, dask_tmp = setup_dask_client(mode="interactive", workload_type="cpu")   # heavy compute
+client, cluster, dask_tmp = setup_dask_client(mode="interactive", workload_type="io")    # heavy file I/O
+client, cluster, dask_tmp = setup_dask_client(mode="interactive", workload_type="mixed") # both
 ```
 
 `dask_tmp` is the spill/temp directory (`$PBS_JOBFS` when available). Pass it to Rechunker, Zarr, or anywhere you want fast local I/O.
