@@ -99,11 +99,27 @@ print(f"\nBest: {result.best().summary_line()}")
 | `ds` | — | xarray Dataset or DataArray |
 | `operation` | `"mean"` | String alias or callable |
 | `worker_counts` | `(1, 2, 4, 8)` | Worker counts to sweep; first entry is the baseline |
-| `base_config` | `DaskSetupConfig()` | Config used for each run — `max_workers` is overridden per run |
+| `base_config` | `DaskSetupConfig(workload_type="cpu")` | Config used for each run — `max_workers` is overridden per run |
 | `repeats` | `1` | Timed repetitions per worker count |
 | `warmup` | `False` | Un-timed warmup pass |
 | `plot` | `False` | Display speedup + efficiency chart (requires matplotlib) |
 | `verbose` | `False` | Print summary line after each count |
+
+> **The sweep only means something for topologies that scale with worker
+> count.** `decide_topology()` pins `n_workers=1` for `workload_type="io"` (and
+> for `"gpu"` with no GPU present) regardless of `max_workers`, because those
+> topologies are single-process-many-threads by design. Sweeping one of those
+> builds the same cluster at every point and the resulting curve is timing
+> noise; a warning is logged if it happens.
+>
+> **Changed in v2.2:** the default `base_config` was `DaskSetupConfig()`, whose
+> `workload_type` is `"io"` — so the default sweep was exactly that degenerate
+> case. It is now `"cpu"`.
+
+> **Efficiency is relative to the worker *ratio*, not the absolute count**
+> (*changed in v2.2*). A sweep starting anywhere other than 1 worker used to
+> report a fraction of its true efficiency — a perfectly scaling `(4, 8)` sweep
+> scored `0.25` at its own baseline instead of `1.0`.
 
 ### ScalingResult
 
@@ -189,7 +205,7 @@ r: BenchmarkResult
 r.name                # label (config name, worker count, chunk spec, etc.)
 r.wall_time_seconds   # mean elapsed time across all repeats
 r.wall_time_std       # std-dev of per-repeat times (0.0 for a single repeat)
-r.peak_memory_gib     # maximum in-memory data across all workers
+r.peak_memory_gib     # highest total worker RSS observed *during* the timed runs
 r.spill_gib           # total data written to disk spill storage
 r.n_tasks             # number of dask-graph tasks
 r.n_workers           # number of active workers
@@ -200,6 +216,17 @@ r.extra               # additional metadata dict
 r.summary_line()      # one-line human-readable summary
 r.to_dict()           # JSON-serialisable dict of all fields
 ```
+
+> **`peak_memory_gib` is sampled every 0.2 s while the operation runs**
+> (*changed in v2.2*). It used to be read from a cluster report taken *after*
+> `.compute()` returned, by which point the workers had already released the
+> data — so the "peak" was near zero for exactly the workloads whose memory use
+> matters. If in-flight sampling is unavailable (an older `distributed`), the
+> post-run reading is used and a note saying so is appended to `r.errors`.
+>
+> `spill_gib` was likewise always `0.0`: it was read from worker metric keys
+> that current `distributed` does not publish. It now reads `spilled_bytes`.
+
 
 ---
 

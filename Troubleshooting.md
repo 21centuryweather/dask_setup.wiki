@@ -37,12 +37,50 @@ ds = ds.chunk(chunks)
 
 ---
 
+### Getting more detail out of `dask_setup`
+
+Set the log level before importing or calling anything:
+
+```bash
+export DASK_SETUP_LOG_LEVEL=DEBUG       # DEBUG, INFO, WARNING, ERROR, CRITICAL
+export DASK_SETUP_LOG_FORMAT=structured # or "json" for machine-readable output
+export DASK_SETUP_LOG_COLOR=auto        # true / false / auto
+```
+
+or from Python:
+
+```python
+from dask_setup import configure_logging
+
+configure_logging(level="DEBUG")
+```
+
+Debug output covers resource detection, the topology decision, the memory
+split, profile resolution and temp/spill routing — which is usually enough to
+see why you got the cluster you got.
+
+> **Changed in v2.2.** Neither of these worked before. `configure_logging()`
+> returned early if logging had already been configured, and importing any
+> `dask_setup` module configures it — so by the time you could call it, it was
+> a no-op. The `DASK_SETUP_LOG_*` variables were documented in the source but
+> nothing ever read them.
+
+---
+
 ### Dashboard unreachable
 
 The dashboard runs on a random port inside the compute job. Use the SSH tunnel printed at startup:
 
 ```bash
 ssh -N -L 8787:<COMPUTE_HOST>:<PORT> gadi.nci.org.au
+```
+
+The login host in the printed hint is inferred from the compute node's DNS
+domain, so it is right at non-NCI sites too. If the guess is wrong, set
+`$DASK_SETUP_LOGIN_HOST`:
+
+```bash
+export DASK_SETUP_LOGIN_HOST=login.mycluster.edu
 ```
 
 Then open `http://localhost:8787` in your browser. If you're in an interactive PBS job, `<COMPUTE_HOST>` is the compute node hostname (not the login node). The dashboard URL and tunnel command are printed each time `setup_dask_client()` is called with `dashboard=True`.
@@ -113,13 +151,33 @@ client, cluster, _ = setup_dask_client("io")
 
 ### `reserve_mem_gb` too high on a small machine
 
-The smart default (20% of RAM, clamped to 4–50 GiB) is tuned for large HPC nodes. On a laptop or small VM, set a lower value explicitly:
+The default scales with the machine — 20% of RAM, clamped to 4–50 GiB and never
+more than half the host — so a laptop reserves 4 GiB rather than the 50 GiB that
+suits a Gadi node. Override it if you want something different:
 
 ```python
 client, cluster, _ = setup_dask_client("cpu", reserve_mem_gb=4.0)
 # or use the development profile:
 client, cluster, _ = setup_dask_client(profile="development")
 ```
+
+> **Changed in v2.2.** This default was written in v1.1 but never called, so
+> every machine got a flat 50 GiB — which on a 16 GiB laptop reserves more than
+> the whole host. If you had worked around this with an explicit
+> `reserve_mem_gb`, that still wins and nothing changes for you.
+
+---
+
+### "Reduced workers N -> M to fit available memory"
+
+Not an error. The worker count is fitted to usable memory before it is divided
+up, so each worker gets at least 1 GiB for real rather than on paper. Before
+v2.2 the per-worker floor was applied *after* the split, so 64 workers on a 64
+GiB node with a 50 GiB reserve were each given 1 GiB — 64 GiB committed against
+14 GiB actually usable, and the node went into swap or the OOM killer.
+
+To get more workers, give them more memory to share: lower `reserve_mem_gb`,
+raise `max_mem_gb`, or request a larger job allocation.
 
 ---
 
@@ -335,6 +393,8 @@ client, cluster, shared_tmp = setup_dask_client(
 
 ### What changed between versions
 
+**v2.2** — Correctness release. Explicit `setup_dask_client()` arguments are no longer discarded when they happen to equal a default; `profile=` and `config=` reach the multi-node backends and return a 4-tuple with `ds=`; multi-node worker resources are no longer under-provisioned 4x; `reserve_mem_gb` reduces the worker count instead of over-committing; `tune_memory_thresholds()` applies to live workers; spill volume and `peak_memory_gib` report real numbers; profile inheritance cycles are rejected with a readable message; user profiles shadow builtins in `get_profile()` as they already did in `list_profiles()`; `configure_logging()` and `$DASK_SETUP_LOG_LEVEL` work; `env_extra` lines are emitted verbatim; the SSH tunnel hint is no longer hardcoded to Gadi.
+
 **v2.1** — Bug fixes: PBS memory detection (`$PBS_MEM` bare integers now treated as bytes, not MB); false OOM warnings in `validate_chunks()` and `recommend_chunks()` when dataset is already chunked on all dimensions; `rechunk_dataset()` fallback to native `xarray.to_zarr()` when `rechunker` is incompatible with newer xarray (`zarr_format` argument); interactive PBS/SLURM session support (`mode="interactive"`, `setup_interactive_cluster()`); `wait_for_workers` on multi-node cluster setup.
 
 **v2.0** — Multi-node PBS/SLURM support (`MultiNodeConfig`, `setup_pbs_cluster`, `setup_slurm_cluster`), GPU topology (`workload_type="gpu"`), `mode=` parameter on `setup_dask_client`, `dask-setup submit` CLI.
@@ -353,4 +413,4 @@ client, cluster, shared_tmp = setup_dask_client(
 
 **v1.2** — `rechunk_dataset()`, `validate_chunks()`, dataset-aware setup.
 
-**v1.1** — Context manager (`DaskClientContext`), structured logging, smart `reserve_mem_gb` default.
+**v1.1** — Context manager (`DaskClientContext`), structured logging. (The smart `reserve_mem_gb` default was written in this release but never called; it took effect in v2.2.)

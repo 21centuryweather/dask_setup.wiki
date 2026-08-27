@@ -181,12 +181,33 @@ cfg = MultiNodeConfig(
     job_extra_directives=["-l storage=gdata/hh5"],  # extra #PBS / #SBATCH lines
     n_nodes=1,                  # nodes per submitted job (usually 1)
     shared_tmp_dir="/scratch/project/tmp",  # Lustre/GPFS path for shared stores
-    env_extra=["module load python3"],      # extra env lines in job script
+    env_extra=["module load python3"],      # shell lines, inserted verbatim
     adaptive=False,             # True → cluster.adapt(min_jobs, max_jobs)
     min_jobs=1,
     max_jobs=10,
 )
 ```
+
+### `env_extra`
+
+Entries are **shell statements inserted verbatim** near the top of the worker
+job script, before the worker starts. Write the whole statement, including
+`export` where you need it:
+
+```python
+env_extra=[
+    "module load conda/analysis3",     # not an assignment — no export
+    "source activate myenv",
+    "export OMP_NUM_THREADS=1",        # assignment — export it yourself
+]
+```
+
+> **Changed in v2.2.** The script generators used to prefix every entry with
+> `export`, turning `module load conda/analysis3` into
+> `export module load conda/analysis3`, while the same list passed through
+> `dask-jobqueue` was emitted correctly — so the one list meant two different
+> things depending on the path. Both now emit verbatim. If you were writing
+> bare `FOO=bar` entries and relying on the implicit prefix, add `export`.
 
 ### Useful properties
 
@@ -194,6 +215,14 @@ cfg = MultiNodeConfig(
 cfg.total_cores_per_job   # workers_per_node * cores_per_worker
 cfg.total_mem_gb_per_job  # workers_per_node * mem_per_worker_gb
 ```
+
+`cores_per_worker` and `mem_per_worker_gb` are per **worker**; the totals above
+are what the job reserves. *Changed in v2.2* — the per-worker figures were
+being handed to `dask-jobqueue`, which divides its `cores`/`memory` arguments
+by `processes`. A 4×12-core, 4×32 GiB job therefore started workers with
+`--nthreads 3 --memory-limit 7.45GiB` instead of `--nthreads 12
+--memory-limit 29.80GiB`: a 4× under-provision against the `ncpus=48,mem=128GB`
+the job had actually reserved.
 
 ### Adaptive scaling
 
@@ -415,7 +444,7 @@ cluster.close()
 
 - Multi-node clusters **require `dask-jobqueue`** (`pip install dask-jobqueue`). The package imports cleanly without it; a helpful `ImportError` is raised only when `setup_pbs_cluster` / `setup_slurm_cluster` are called.
 - The returned `cluster` object is a live `PBSCluster` / `SLURMCluster`. Use `cluster.scale(n)` to change the number of active jobs, or `cluster.adapt(minimum=..., maximum=...)` for elastic scaling.
-- Unlike single-node mode, `setup_dask_client()` in multi-node mode always returns a **3-tuple** `(client, cluster, tmp_path)` — no 4-tuple with chunk recommendations.
+- `setup_dask_client()` returns a **4-tuple** `(client, cluster, tmp_path, chunks)` whenever `ds=` is passed, in every mode including `pbs`, `slurm` and `interactive`; a **3-tuple** `(client, cluster, tmp_path)` otherwise. *Changed in v2.2* — the multi-node paths used to return a 3-tuple even with `ds=`, so unpacking four values raised `ValueError: not enough values to unpack`.
 - For GPU multi-node jobs, ensure `CUDA_VISIBLE_DEVICES` is set correctly inside each submitted job by adding it to `env_extra`.
 - `setup_pbs_cluster` / `setup_slurm_cluster` **block by default** until at least one worker is online (`wait_for_workers=True`). If your queue has a long wait time and you want to return immediately, pass `wait_for_workers=False` and call `client.wait_for_workers()` yourself. See [Worker initialisation](#worker-initialisation--why-the-client-can-report-0-workers) above.
 - **Inside an interactive session (`qsub -I` / `salloc`), use `setup_interactive_cluster` instead of `setup_pbs_cluster` / `setup_slurm_cluster`.** The batch helpers submit *new* PBS/SLURM jobs, which are queued and will not start immediately (or at all, depending on scheduler policy for nested jobs). `setup_interactive_cluster` starts workers directly on already-allocated nodes. `mode="auto"` selects this automatically when `PBS_ENVIRONMENT=PBS_INTERACTIVE` is detected.

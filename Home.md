@@ -107,6 +107,8 @@ pip install dask-setup cupy-cuda12x   # match your CUDA version
 
 | Version | Highlights |
 |---------|-----------|
+| **2.2** | Correctness release — explicit arguments and `profile=`/`config=` now reach the cluster, multi-node worker sizing, live memory tuning, real spill/peak-memory reporting, working log configuration |
+| **2.1** | Bug fixes — PBS memory detection, false OOM warnings, native rechunk fallback, `mode="interactive"` |
 | **2.0** | Multi-node PBS/SLURM (`MultiNodeConfig`, `setup_pbs_cluster`, `setup_slurm_cluster`), GPU topology, `dask-setup submit` |
 | **1.8** | Performance benchmarking (`benchmark_config`, `scaling_analysis`, `chunk_impact`, `dask-setup benchmark`) |
 | **1.7** | Profile ecosystem — inheritance (`based_on:`), site-wide profiles, versioning, URL import, JSON Schema |
@@ -115,6 +117,6 @@ pip install dask-setup cupy-cuda12x   # match your CUDA version
 | **1.4** | Cluster summary on close, `cluster_report()`, Jupyter dashboard links |
 | **1.3** | Jupyter/IPython detection, graceful fallback on resource detection failure |
 | **1.2** | `rechunk_dataset()`, `validate_chunks()`, dataset-aware setup |
-| **1.1** | Context manager, structured logging, smart `reserve_mem_gb` default, `py.typed` |
+| **1.1** | Context manager, structured logging, `py.typed` (the smart `reserve_mem_gb` default was written here but not wired up until 2.2) |
 
 Full details in [CHANGELOG.md](https://github.com/21centuryweather/dask_setup/blob/main/CHANGELOG.md).

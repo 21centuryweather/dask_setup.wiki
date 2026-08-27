@@ -73,7 +73,17 @@ ds = ds.chunk(chunks)
 
 **When to use `chunk_domain="temporal"`:** Workflows that process the full spatial domain at each time step — e.g. spatial statistics (global mean, field norm), regridding, or applying a spatial filter to each time slice.
 
-`recommend_chunks()` classifies dimension names automatically using substring matching (`"time"`, `"date"`, `"step"`, `"record"`, `"month"`, `"year"`, `"hour"` → temporal; `"lat"`, `"lon"`, `"x"`, `"y"`, `"z"`, `"level"`, `"depth"`, `"ni"`, `"nj"`, etc. → spatial). A warning is emitted if no dimensions in the dataset match the requested domain.
+`recommend_chunks()` classifies dimension names automatically:
+
+- **Distinctive names match anywhere in the dimension name.** Temporal: `"time"`, `"date"`, `"step"`, `"record"`, `"month"`, `"year"`, `"hour"`. Spatial: `"lat"`, `"lon"`, `"level"`, `"depth"`, `"height"`, `"pressure"`, `"north"`/`"south"`/`"east"`/`"west"`. So `nTime` is temporal and `latitude_1` is spatial.
+- **Short names must match the whole dimension name**, optionally with an `n`/`num` prefix or a numeric suffix: `"x"`, `"y"`, `"z"`, `"ni"`, `"nj"`, `"lev"`. So `x`, `nx`, `x_2` and `lev1` are spatial — but `proxy`, `flux`, `max`, `zone` and `size` are not.
+
+A warning is emitted if no dimensions in the dataset match the requested domain.
+
+> **Changed in v2.2.** The short names were matched by substring too, which
+> classified any dimension containing an `x`, `y` or `z` as spatial. On a
+> dataset with a `flux` or `zone` dimension that silently drove chunk sizing
+> for an axis that has nothing to do with space.
 
 > **Tip:** `chunk_domain` can be combined with any `workload_type` and with `verbose=True` to see the locked dimensions in the printed report.
 

@@ -28,13 +28,29 @@ The memory parser handles binary/decimal unit prefixes (`gb` vs `gib`), space-se
 total_mem_gib = total_mem_bytes / (1024**3)
 effective_total_gb = min(max_mem_gb or total_mem_gib, total_mem_gib)
 usable_mem_gb = max(0.0, effective_total_gb - reserve_mem_gb)
+
+# Fit the worker count to the memory before dividing it up, so the 1 GiB
+# per-worker floor below can never commit more than the node has.
+n_workers = max(1, min(n_workers, int(usable_mem_gb // 1.0)))
+
 mem_per_worker_gb = max(1.0, usable_mem_gb / n_workers)
 mem_per_worker_bytes = int(mem_per_worker_gb * (1024**3))
 ```
 
 Memory is passed to each worker as bytes. Dask is strict about `memory_limit` units, so bytes avoids off-by-one rounding errors.
 
-**Smart `reserve_mem_gb` default:** When `reserve_mem_gb=None` (the default), the value is computed as 20% of total RAM, clamped to [4 GiB, 50 GiB].
+**Worker count is fitted to memory.** The `max(1.0, ...)` floor exists so a
+worker is never given an unusably small limit, but on its own it over-commits:
+64 workers on a 64 GiB node with a 50 GiB reserve used to get 1 GiB each — 64
+GiB committed against 14 GiB usable. The worker count is now reduced first (to
+14 in that example), and the reduction is logged and printed rather than done
+silently.
+
+**Smart `reserve_mem_gb` default:** When `reserve_mem_gb` is not supplied, the
+value is 20% of total RAM, clamped to [4 GiB, 50 GiB], and then capped at half
+the machine with a 1 GiB floor. The half-machine cap matters on small hosts: on
+a 4 GiB container the 4 GiB minimum would otherwise reserve everything. A
+profile, a `config=` object or an explicit argument all override it.
 
 ---
 
@@ -187,6 +203,14 @@ Pass `adaptive_memory=True` to call `tune_memory_thresholds()` once after the cl
 ```python
 client, cluster, dask_tmp = setup_dask_client("cpu", adaptive_memory=True)
 ```
+
+Thresholds are applied to the **live** workers, not just to `dask.config`.
+`WorkerMemoryManager` reads `distributed.worker.memory.target` and `.spill`
+once at construction and sizes the `SpillBuffer`'s eviction threshold from them
+at the same moment, so a running worker never re-reads the config. Tuning
+updates the manager and resizes the buffer directly, then writes the config too
+so anything started later agrees.
+
 
 ---
 

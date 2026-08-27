@@ -22,13 +22,13 @@ client, cluster, dask_tmp = setup_dask_client(config=config)
 |-------|---------|-------------|
 | `workload_type` | `"io"` | `"cpu"`, `"io"`, `"mixed"`, `"gpu"`, or `"auto"` |
 | `max_workers` | `None` (all cores) | Hard cap on worker count |
-| `reserve_mem_gb` | auto (20% RAM, 4–50 GiB) | GiB to reserve for OS / I/O cache |
+| `reserve_mem_gb` | auto (20% RAM, 4–50 GiB, never >½ the machine) | GiB to reserve for OS / I/O cache |
 | `max_mem_gb` | `None` (total RAM) | Upper bound on Dask's total memory |
 | `dashboard` | `True` | Enable dashboard and print SSH tunnel |
 | `dashboard_port` | `None` (random) | Specific dashboard port |
 | `adaptive` | `False` | Enable single-node adaptive scaling |
 | `min_workers` | `None` | Minimum workers when `adaptive=True` |
-| `silence_logs` | `False` | If `True`, suppress all but error-level logs |
+| `silence_logs` | `False` | `True` suppresses all but error-level worker logs; `False` leaves Dask at its own `WARNING` default |
 | `suggest_chunks` | `False` | Print xarray chunking guidance after setup |
 | `fallback_on_detection_failure` | `False` | Use conservative defaults if resource detection fails, rather than raising |
 | `adaptive_memory` | `False` | Auto-tune memory thresholds after cluster start |
@@ -260,13 +260,42 @@ schema = ConfigManager.get_profile_schema()
 
 ## Priority and Merging
 
-When both `profile=` and keyword arguments are passed to `setup_dask_client()`, keyword arguments take precedence:
+Settings are layered, lowest to highest:
 
 ```
-defaults  <  profile / config object  <  explicit keyword args
+library defaults  <  config= or profile=  <  explicit keyword args
 ```
 
-`profile=` and `config=` are mutually exclusive. The `config=` object is the recommended way to be precise, since keyword arguments that match their default value are silently ignored in the merge step.
+A keyword argument you leave unset (`None`) inherits from the layer below.
+Passing a value always overrides, **even when that value equals the library
+default** — `setup_dask_client(profile="climate_analysis", reserve_mem_gb=50.0)`
+gets 50.0, not the profile's figure.
+
+> **Changed in v2.2.** Explicit arguments used to be detected by comparing them
+> against the default value, so `workload_type="io"` or `dashboard=True` looked
+> identical to "not supplied" and were silently dropped, leaving you with the
+> profile's value. Passing a value now always means what it says.
+
+### `config=` and `profile=` share a layer
+
+They do **not** stack. Whichever you pass supplies the base configuration, and
+if you pass both, the profile wins outright and the config object is ignored.
+
+This is a real limitation rather than a preference. A `ConfigProfile` holds a
+fully populated `DaskSetupConfig`, and nothing records which fields the
+profile's YAML actually set — so merging a profile *over* a config object would
+apply the profile's untouched defaults as well, silently overwriting settings
+you had deliberately chosen. Refusing to stack them is the safe reading.
+
+Pass one or the other, and put the differences in explicit keyword arguments:
+
+```python
+# Not this — the config object is discarded.
+setup_dask_client(config=my_config, profile="climate_analysis")
+
+# This.
+setup_dask_client(profile="climate_analysis", reserve_mem_gb=80.0, adaptive=True)
+```
 
 ---
 
