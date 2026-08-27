@@ -130,18 +130,6 @@ threaded job and `"io"` becomes the better option for everything downstream.
    Zarr input is unaffected — that is what `"io"` is for. See
    [Troubleshooting](Troubleshooting) for the full entry.
 
-### Caveats on the evidence
-
-The mechanism above was verified directly: HDF5 thread-unsafety, the
-process-wide lock, the `parallel=True` worker crash, and the Zarr thread
-scaling. That was measured on a 10-core laptop with ~500 MB of compressed test
-files on a local SSD.
-
-The original **15-minute run was not reproduced** — that dataset is larger and
-Lustre behaves differently from a local disk. The two things that would pin it
-down are whether `parallel=True` was passed, and whether the dashboard showed
-workers restarting.
-
 ---
 
 ## Reporting feedback
