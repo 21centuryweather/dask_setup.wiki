@@ -47,6 +47,11 @@ ds_opt = ds.chunk(chunks)
 | `"mixed"` | Balanced — chunk spatial dims while keeping time dimension large |
 | `"auto"` | Detect from dataset dimensions (time-like dim → `"io"`, else `"cpu"`) |
 
+> This table is about **chunk shape**, which is a separate question from the
+> worker topology the same `workload_type` selects. A `"io"` chunk shape is often
+> right for NetCDF input even though an `"io"` *topology* is not — see
+> [Workload Types](Home#workload-types).
+
 ### chunk_domain — Pin a Dimension Group to Memory
 
 `chunk_domain` lets you declare which set of dimensions should be *chunked* and which should be *fully loaded into memory* (one chunk spanning the entire dimension, equivalent to `ds.chunk({dim: -1})`):

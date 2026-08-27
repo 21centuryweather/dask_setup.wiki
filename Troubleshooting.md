@@ -37,6 +37,47 @@ ds = ds.chunk(chunks)
 
 ---
 
+### Concatenating NetCDF files is far slower than expected
+
+Symptom: opening a handful of daily NetCDF files, concatenating along `time` and
+writing takes minutes, and single-threaded tools like NCO beat it comfortably.
+
+Cause: `workload_type="io"`. It looks like the obvious choice for a file-reading
+job, but it is the worst option for NetCDF. `"io"` runs **one process with many
+threads**, and HDF5 (underneath NetCDF4) is usually not built thread-safe — so
+xarray funnels every NetCDF read through a single process-wide lock. The threads
+queue on that lock rather than reading in parallel, and zlib decompression is
+serialised inside it too.
+
+Fix: use `"cpu"`. Each process gets its own lock and GIL, so reads and
+decompression run concurrently.
+
+If you pass `ds=`, `dask_setup` detects this combination and warns for you:
+
+```
+WARNING [client] workload_type='io' is usually the wrong choice for NetCDF/HDF5 input
+        (suggestion=use workload_type='cpu' (one lock per process) for NetCDF)
+```
+
+```python
+# Slow: 12 threads queuing on one HDF5 lock
+client, cluster, _ = setup_dask_client("io")
+
+# Fast: 24 processes, each with its own lock
+client, cluster, _ = setup_dask_client("cpu")
+```
+
+If it is not merely slow but appears to hang, check whether you also passed
+`open_mfdataset(..., parallel=True)`. Combined with `"io"`, concurrent metadata
+reads can kill the worker (`NetCDF: Can't open HDF5 attribute`); Dask then
+recomputes the lost tasks silently, so repeated crashes look like a stall. The
+dashboard's worker count dropping and recovering is the tell.
+
+Converting the files to Zarr once makes everything downstream a genuinely
+threaded workload, at which point `"io"` becomes the better choice.
+
+---
+
 ### Getting more detail out of `dask_setup`
 
 Set the log level before importing or calling anything:

@@ -97,7 +97,22 @@ Each worker is a separate process with one thread. This avoids Python's GIL for 
 processes=False, threads_per_worker=8–16, n_workers=1
 ```
 
-A single process with many threads. Threading avoids process startup overhead and allows high-throughput concurrent file I/O. Thread count is `min(16, max(4, ceil(cores / 2)))`.
+A single process with many threads, avoiding process startup and inter-process
+transfer. Thread count is `min(16, max(4, ceil(cores / 2)))`.
+
+**This only helps when the reading library releases the GIL and is thread-safe.**
+That holds for Zarr (numcodecs releases the GIL, no global lock), object storage
+and HTTP. It does *not* hold for NetCDF4/HDF5: HDF5 is usually not built
+thread-safe, so xarray serialises every NetCDF read through one process-wide
+lock. Under `"io"`, threads therefore queue on that lock instead of reading in
+parallel, and zlib decompression is serialised inside it as well — which is
+normally the dominant cost for compressed climate files.
+
+For NetCDF, use `"cpu"`: each process gets its own lock and its own GIL, so reads
+and decompression actually run concurrently. Combining `"io"` with
+`open_mfdataset(..., parallel=True)` is worse still — concurrent metadata reads
+can kill the worker, and Dask's silent recompute of the lost tasks turns a
+crash into an apparent hang.
 
 ### Mixed (`workload_type="mixed"`)
 
@@ -117,7 +132,18 @@ One worker process per CUDA-capable GPU, with several CPU threads for data loadi
 
 ### Auto (`workload_type="auto"`)
 
-Inspects the dataset's variables, dtypes, and dimension structure to choose `"cpu"`, `"io"`, or `"mixed"`. A dataset with a time-like dimension and many variables is classified as I/O-bound; a dataset with float64 computations is classified as CPU-bound. Falls back to `"mixed"` when uncertain.
+Inspects the dataset's variables, dtypes, and dimension structure to choose
+`"cpu"`, `"io"`, or `"mixed"` by scoring two signals against each other:
+
+- **CPU signals:** CF-convention dimension names (`time`, `lat`, `lon`, `lev`, …)
+  and a high proportion of floating-point variables.
+- **I/O signals:** mostly integer, byte or boolean variables, and many small
+  variables.
+
+A typical geoscience dataset — float32 fields on `time`/`lat`/`lon` — scores as
+`"cpu"`, which is the right answer for NetCDF input. The heuristic is deliberately
+conservative and returns `"mixed"` whenever the signal is ambiguous or no dataset
+is supplied.
 
 ---
 
