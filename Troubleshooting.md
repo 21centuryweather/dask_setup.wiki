@@ -289,6 +289,8 @@ Multi-node PBS/SLURM support requires `dask-jobqueue`:
 
 ```bash
 pip install dask-jobqueue
+# or
+conda install -c conda-forge dask-jobqueue
 ```
 
 The import is deferred — `from dask_setup import MultiNodeConfig` works without it; the error is raised only when `setup_pbs_cluster()` or `setup_slurm_cluster()` is called.

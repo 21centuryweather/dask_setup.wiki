@@ -9,7 +9,7 @@
 
 `mode="auto"` detects which situation applies and calls the right backend automatically.
 
-**Requires:** `pip install dask-jobqueue` (only for the batch/`PBSCluster`/`SLURMCluster` path)
+**Requires:** `pip install dask-jobqueue` or `conda install -c conda-forge dask-jobqueue` (only for the batch/`PBSCluster`/`SLURMCluster` path)
 
 ---
 

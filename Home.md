@@ -109,14 +109,24 @@ NetCDF is a `"cpu"` job even though it feels like I/O.
 
 ## Installation
 
+From PyPI:
+
 ```bash
 pip install dask-setup
+```
+
+From conda-forge:
+
+```bash
+conda install -c conda-forge dask-setup
 ```
 
 For multi-node PBS/SLURM support:
 
 ```bash
 pip install dask-setup dask-jobqueue
+# or
+conda install -c conda-forge dask-setup dask-jobqueue
 ```
 
 For GPU workloads (CuPy auto-detection):
