@@ -316,13 +316,16 @@ src/dask_setup/
 ## Call Flow (Single-Node)
 
 ```
-setup_dask_client(...)
+setup_dask_client(...)                # mode defaults to "interactive"
 │
 ├── detect_cluster_mode()           # if mode="auto"
-│    └── returns "local" / "pbs" / "slurm"
+│    └── returns "local" / "pbs" / "slurm" / "interactive"
 │
-├── [multi-node path]               # if mode="pbs" or "slurm"
-│    └── setup_pbs_cluster() or setup_slurm_cluster()
+├── discover_allocated_nodes()      # if mode="interactive"
+│    └── ≤1 node (or no job) → treated as "local"
+│
+├── [multi-node path]               # "pbs", "slurm", or "interactive" on >1 node
+│    └── setup_pbs_cluster() / setup_slurm_cluster() / setup_interactive_cluster()
 │
 └── [single-node path]
      ├── _resolve_configuration()   # merge profile + kwargs → DaskSetupConfig

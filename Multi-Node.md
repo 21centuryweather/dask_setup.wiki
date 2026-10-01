@@ -7,7 +7,13 @@
 | **Interactive session** (`qsub -I` / `salloc`) | `setup_interactive_cluster()` | Starts workers directly on already-allocated nodes — no new job submission |
 | **Batch job** submitting worker jobs | `setup_pbs_cluster()` / `setup_slurm_cluster()` | Submits new PBS/SLURM child jobs via `dask-jobqueue` |
 
-`mode="auto"` detects which situation applies and calls the right backend automatically.
+`setup_dask_client()` defaults to `mode="interactive"`: it uses whatever the current job already has and **never submits jobs**. Pass `mode="pbs"` / `mode="slurm"` (or `mode="auto"`) to submit worker jobs. *Changed after v2.3* — the default was `"auto"`, which submitted worker jobs whenever it was called from inside a batch job.
+
+| Call | Laptop / login node | Single-node job | Multi-node job (interactive or batch) |
+|------|--------------------|-----------------|---------------------------------------|
+| `setup_dask_client()` (`mode="interactive"`) | `LocalCluster` | `LocalCluster` | `SSHCluster` across allocated nodes |
+| `setup_dask_client(mode="auto")` | `LocalCluster` | interactive → `LocalCluster`; batch → **submits jobs** | interactive → `SSHCluster`; batch → **submits jobs** |
+| `setup_dask_client(mode="pbs")` / `"slurm"` | submits jobs | submits jobs | submits jobs |
 
 **Requires:** `pip install dask-jobqueue` or `conda install -c conda-forge dask-jobqueue` (only for the batch/`PBSCluster`/`SLURMCluster` path)
 
@@ -31,13 +37,15 @@ finally:
     cluster.close()
 ```
 
-Or via `setup_dask_client` — `mode="auto"` detects `PBS_ENVIRONMENT=PBS_INTERACTIVE` and calls `setup_interactive_cluster` for you:
+Or via `setup_dask_client`, whose default `mode="interactive"` does the same thing:
 
 ```python
 from dask_setup import setup_dask_client
 
-client, cluster, dask_tmp = setup_dask_client(mode="auto", workload_type="cpu")
+client, cluster, dask_tmp = setup_dask_client(workload_type="cpu")
 ```
+
+On a single node (or outside any job) this takes the ordinary local path, so `ds=`-based `workload_type="auto"` inference, `fallback_on_detection_failure` and `adaptive_memory` all apply. On a multi-node allocation it calls `setup_interactive_cluster` for you.
 
 ### Batch job — submitting worker jobs
 
@@ -45,7 +53,8 @@ client, cluster, dask_tmp = setup_dask_client(mode="auto", workload_type="cpu")
 from dask_setup import setup_dask_client, MultiNodeConfig
 
 client, cluster, shared_tmp = setup_dask_client(
-    mode="auto",   # picks "pbs" / "slurm" from environment in a batch job
+    mode="auto",   # picks "pbs" / "slurm" from environment in a batch job;
+                   # without it, the default "interactive" would not submit jobs
     multi_node_config=MultiNodeConfig(
         workers_per_node=4,
         cores_per_worker=12,
@@ -151,7 +160,7 @@ Override with `workers_per_node=` and `threads_per_worker=` if needed.
 
 ### `mode="auto"` detection
 
-`setup_dask_client(mode="auto")` calls `detect_cluster_mode()` which distinguishes interactive from batch:
+`mode="auto"` is opt-in (the default is `"interactive"`). `setup_dask_client(mode="auto")` calls `detect_cluster_mode()` which distinguishes interactive from batch:
 
 | Environment | Detected mode | Backend |
 |-------------|--------------|---------|
@@ -416,7 +425,8 @@ import xarray as xr
 from dask_setup import setup_dask_client, MultiNodeConfig, recommend_io_chunks
 
 client, cluster, shared_tmp = setup_dask_client(
-    mode="auto",   # picks "pbs" automatically when PBS_JOBID is set
+    mode="auto",   # picks "pbs" automatically when PBS_JOBID is set;
+                   # required, since the default "interactive" never submits jobs
     multi_node_config=MultiNodeConfig(
         workers_per_node=4,
         cores_per_worker=12,
@@ -447,4 +457,4 @@ cluster.close()
 - `setup_dask_client()` returns a **4-tuple** `(client, cluster, tmp_path, chunks)` whenever `ds=` is passed, in every mode including `pbs`, `slurm` and `interactive`; a **3-tuple** `(client, cluster, tmp_path)` otherwise. *Changed in v2.2* — the multi-node paths used to return a 3-tuple even with `ds=`, so unpacking four values raised `ValueError: not enough values to unpack`.
 - For GPU multi-node jobs, ensure `CUDA_VISIBLE_DEVICES` is set correctly inside each submitted job by adding it to `env_extra`.
 - `setup_pbs_cluster` / `setup_slurm_cluster` **block by default** until at least one worker is online (`wait_for_workers=True`). If your queue has a long wait time and you want to return immediately, pass `wait_for_workers=False` and call `client.wait_for_workers()` yourself. See [Worker initialisation](#worker-initialisation--why-the-client-can-report-0-workers) above.
-- **Inside an interactive session (`qsub -I` / `salloc`), use `setup_interactive_cluster` instead of `setup_pbs_cluster` / `setup_slurm_cluster`.** The batch helpers submit *new* PBS/SLURM jobs, which are queued and will not start immediately (or at all, depending on scheduler policy for nested jobs). `setup_interactive_cluster` starts workers directly on already-allocated nodes. `mode="auto"` selects this automatically when `PBS_ENVIRONMENT=PBS_INTERACTIVE` is detected.
+- **Inside an interactive session (`qsub -I` / `salloc`), use `setup_interactive_cluster` instead of `setup_pbs_cluster` / `setup_slurm_cluster`.** The batch helpers submit *new* PBS/SLURM jobs, which are queued and will not start immediately (or at all, depending on scheduler policy for nested jobs). `setup_interactive_cluster` starts workers directly on already-allocated nodes. `setup_dask_client()` does this by default (`mode="interactive"`), and `mode="auto"` selects it when `PBS_ENVIRONMENT=PBS_INTERACTIVE` is detected.
